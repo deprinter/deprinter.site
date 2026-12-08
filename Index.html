@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deriv Trading Hub — Personal Use</title>
+<style>
+:root{--bg:#071426;--panel:#10233b;--panel2:#172d49;--gold:#e7bd68;--text:#f4f7fb;--muted:#a8b8cc;--green:#61d6a0;--red:#ff6b6b;--line:#263c56}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
+.wrap{max-width:1080px;margin:auto;padding:16px}
+header{background:#09182b;border-bottom:1px solid var(--line)}
+.brand{font-weight:800;color:var(--gold)}
+main{max-width:1080px;margin:auto;padding:24px 16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:17px;margin-bottom:16px}
+input,select{width:100%;padding:11px;border:1px solid var(--line);border-radius:9px;background:#09182a;color:white;margin:6px 0}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:10px 14px;border-radius:10px;cursor:pointer;font-weight:650;width:100%}
+.primary{background:var(--gold);color:#101b2b;border-color:var(--gold)}
+.buy{background:#1a7f4b}.sell{background:#b03030}
+.notice{padding:12px;border-radius:12px;background:#302819;border:1px solid #6d552c;color:#f2d99e;font-size:13px}
+.metric{font-size:26px;font-weight:800;color:var(--gold)}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="brand">DERIV TRADING HUB — PERSONAL USE</div></div></header>
+<main>
+<div class="notice">⚠️ Trading involves risk. You can lose money. This is for personal use only. Never share your API Token with anyone.</div>
+
+<div class="card">
+<h2>1. Connect Your Deriv Account</h2>
+<label>App ID (use 1089 for testing)</label>
+<input id="appId" value="1089">
+<label>API Token</label>
+<input id="token" type="password" placeholder="Paste your Deriv API Token here">
+<button class="btn primary" onclick="connect()">Connect</button>
+<p id="status">Not connected</p>
+</div>
+
+<div class="card">
+<h2>2. Your Balance</h2>
+<div class="metric" id="balance">--</div>
+<p id="currency"></p>
+</div>
+
+<div class="card">
+<h2>3. Trade</h2>
+<label>Symbol</label>
+<select id="symbol">
+<option value="R_100">Volatility 100 Index</option>
+<option value="R_75">Volatility 75 Index</option>
+<option value="R_50">Volatility 50 Index</option>
+<option value="frxEURUSD">EUR/USD</option>
+</select>
+<label>Amount (USD)</label>
+<input id="amount" type="number" value="1" min="0.35" step="0.01">
+<label>Duration (minutes)</label>
+<input id="duration" type="number" value="5" min="1">
+<button class="btn buy" onclick="buyTrade('CALL')">BUY - Rise</button>
+<button class="btn sell" onclick="buyTrade('PUT')">SELL - Fall</button>
+<p id="tradeStatus"></p>
+</div>
+
+<div class="card">
+<h2>4. Open Positions</h2>
+<div id="positions">No open trades</div>
+</div>
+
+<footer style="text-align:center;color:var(--muted);font-size:12px;padding:20px">Personal use only. Not financial advice. Trade responsibly.</footer>
+</main>
+
+<script>
+let ws;
+let isConnected = false;
+
+function connect(){
+  const appId = document.getElementById('appId').value;
+  const token = document.getElementById('token').value;
+  if(!token){ alert('Paste your API Token first'); return; }
+  document.getElementById('status').textContent = 'Connecting...';
+  ws = new WebSocket(`wss://ws.derivws.com/websockets/v3?app_id=${appId}`);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({authorize: token}));
+  };
+  ws.onmessage = (msg) => {
+    const data = JSON.parse(msg.data);
+    if(data.msg_type === 'authorize'){
+      if(data.error){ document.getElementById('status').textContent = 'Error: ' + data.error.message; return; }
+      isConnected = true;
+      document.getElementById('status').textContent = 'Connected as ' + data.authorize.loginid;
+      document.getElementById('balance').textContent = data.authorize.balance + ' ' + data.authorize.currency;
+      document.getElementById('currency').textContent = data.authorize.country;
+      ws.send(JSON.stringify({balance: 1, subscribe: 1}));
+      ws.send(JSON.stringify({portfolio: 1}));
+    }
+    if(data.msg_type === 'balance'){
+      document.getElementById('balance').textContent = data.balance.balance + ' ' + data.balance.currency;
+    }
+    if(data.msg_type === 'proposal'){
+      if(data.error){ document.getElementById('tradeStatus').textContent = 'Error: ' + data.error.message; return; }
+      ws.send(JSON.stringify({buy: data.proposal.id, price: data.proposal.ask_price}));
+    }
+    if(data.msg_type === 'buy'){
+      document.getElementById('tradeStatus').textContent = 'Trade opened! ID: ' + data.buy.contract_id + ' - Wait for it to close.';
+      ws.send(JSON.stringify({portfolio: 1}));
+    }
+    if(data.msg_type === 'portfolio'){
+      let html = '';
+      if(data.portfolio.contracts.length === 0){ html = 'No open trades'; }
+      else {
+        data.portfolio.contracts.forEach(c => {
+          html += `<div>${c.symbol} - ${c.longcode} - Profit: ${c.profit} ${c.currency}</div>`;
+        });
+      }
+      document.getElementById('positions').innerHTML = html;
+    }
+  };
+  ws.onerror = () => { document.getElementById('status').textContent = 'Connection error'; };
+}
+
+function buyTrade(type){
+  if(!isConnected){ alert('Connect first'); return; }
+  const symbol = document.getElementById('symbol').value;
+  const amount = document.getElementById('amount').value;
+  const duration = document.getElementById('duration').value;
+  document.getElementById('tradeStatus').textContent = 'Getting price...';
+  ws.send(JSON.stringify({
+    proposal: 1,
+    amount: amount,
+    basis: 'stake',
+    contract_type: type,
+    currency: 'USD',
+    duration: duration,
+    duration_unit: 'm',
+    symbol: symbol
+  }));
+}
+</script>
+</body>
+  </html>
